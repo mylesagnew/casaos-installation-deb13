@@ -3,3 +3,7 @@
 .idea/
 *.swp
 *.log
+# Local test and dry-run output
+dry-run.log
+out.log
+casaos-install.sh

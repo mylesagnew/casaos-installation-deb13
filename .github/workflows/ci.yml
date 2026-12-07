@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# This workflow only reads the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Actions are pinned to a commit SHA so a moved tag cannot change what runs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Syntax check
+        run: bash -n install_casaos_debian13.sh
+
+      # Every severity, including style: the script runs as root, so nits matter.
+      - name: ShellCheck
+        run: shellcheck --version && shellcheck -x install_casaos_debian13.sh tests/install.bats
+
+  debian13:
+    name: Tests and dry run on Debian 13
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The real target: Debian trixie's bash, dpkg and gpg, not the runner's.
+    container: debian:trixie
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install test tools
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends bats gnupg
+
+      - name: Bats unit tests
+        run: bats --print-output-on-failure tests/
+
+      # A container has no systemd, so only the dry run can go end to end here.
+      # It runs as root on real Debian 13 and must change nothing.
+      - name: Dry run as root
+        run: |
+          before="$(find /etc/apt/sources.list.d /etc/apt/keyrings 2>/dev/null | sort)"
+          bash install_casaos_debian13.sh --dry-run | tee dry-run.log
+          after="$(find /etc/apt/sources.list.d /etc/apt/keyrings 2>/dev/null | sort)"
+          test "$before" = "$after"
+          grep -q 'Operating system: Debian GNU/Linux 13' dry-run.log
+          grep -q 'Suites: trixie' dry-run.log
+
+      - name: Refuses to run without --yes and no terminal
+        run: |
+          # Output goes through the log's tee, so capture both streams together.
+          if bash install_casaos_debian13.sh --skip-upgrade </dev/null >out.log 2>&1; then
+            echo "expected a refusal"; exit 1
+          fi
+          cat out.log
+          grep -Eq 'systemd is not running|--yes' out.log
