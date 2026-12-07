@@ -1,0 +1,4 @@
+ID=debian
+VERSION_CODENAME=trixie
+PRETTY_NAME="Debian $(touch "$MARKER")"
+touch "$MARKER"
